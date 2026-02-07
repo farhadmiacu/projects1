@@ -25,24 +25,8 @@
                 <input type="number" step="0.01" name="price" id="price" value="{{ $product->price }}" class="form-control" required>
             </div>
 
-            <div class="mb-4">
-                <label class="form-label fw-bold">Current Images</label>
-                <div class="row row-cols-2 row-cols-md-3 g-3" id="current-images-container">
-                    @foreach($product->images as $image)
-                    <div class="col position-relative group" id="image-{{ $image->id }}">
-                        <div class="card h-100 border-0">
-                            <img src="{{ Storage::url($image->image_path) }}" class="card-img-top rounded shadow-sm object-fit-cover" style="height: 150px;" alt="Product Image">
-                            <button type="button" onclick="deleteImage({{ $image->id }})" class="btn btn-danger btn-sm position-absolute top-0 end-0 m-1 rounded-circle" style="width: 24px; height: 24px; padding: 0; display: flex; align-items: center; justify-content: center;">
-                                &times;
-                            </button>
-                        </div>
-                    </div>
-                    @endforeach
-                </div>
-            </div>
-
             <div class="mb-3">
-                <label class="form-label fw-bold">Add New Images</label>
+                <label class="form-label fw-bold">Images</label>
                 <input type="file" class="filepond" name="images[]" multiple data-allow-reorder="true" data-max-file-size="3MB" data-max-files="10">
             </div>
 
@@ -56,16 +40,122 @@
 
 @push('scripts')
 <script>
-    // FilePond setup for new uploads
+    // Register plugins if not already registered globally
+    // Assuming framework plugins are loaded in layout
+
     const inputElement = document.querySelector('input[type="file"]');
+    const form = document.querySelector('form');
+
     const pond = FilePond.create(inputElement, {
         storeAsFile: true,
+        allowMultiple: true,
+        allowReorder: true,
+        imagePreviewHeight: 150,
+        
+        // Load existing files
+        files: [
+            @foreach($product->images as $image)
+            {
+                source: "{{ Storage::url($image->image_path) }}",
+                options: {
+                    type: 'local',
+                    metadata: {
+                        id: {{ $image->id }},
+                        poster: "{{ Storage::url($image->image_path) }}"
+                    }
+                }
+            },
+            @endforeach
+        ],
+
+        // Server configuration to fetch blobs for existing files
+        server: {
+            load: (source, load, error, progress, abort, headers) => {
+                fetch(source)
+                    .then(response => response.blob())
+                    .then(load)
+                    .catch(error);
+            },
+            // Disable other server actions as we handle them manually or via form submit
+            process: null,
+            revert: null,
+            restore: null,
+            fetch: null
+        },
+
+        // Hook to confirm deletion of existing images
+        beforeRemoveFile: (item) => {
+            const id = item.getMetadata('id');
+            if (id) {
+                return confirm('Are you sure you want to remove this existing image?');
+            }
+            return true;
+        },
+
+        // Check if removed file was existing -> call API
+        onremovefile: (error, file) => {
+            if (error) return;
+            const id = file.getMetadata('id');
+            if (id) {
+                deleteImage(id);
+            }
+        }
     });
 
-    // Delete existing image function
-    function deleteImage(id) {
-        if (!confirm('Are you sure you want to remove this image?')) return;
+    // Handle form submission to exclude existing files from upload
+    form.addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        const dataTransfer = new DataTransfer();
+        const files = pond.getFiles();
+        
+        // Remove any existing hidden inputs for image_order or images
+        document.querySelectorAll('input[name="image_order[]"]').forEach(el => el.remove());
+        
+        // Create a new data transfer for new files only
+        // AND build the order array
+        files.forEach(fileItem => {
+            const id = fileItem.getMetadata('id');
+            const orderInput = document.createElement('input');
+            orderInput.type = 'hidden';
+            orderInput.name = 'image_order[]';
+            
+            if (id) {
+                // Existing image
+                orderInput.value = `existing_${id}`;
+            } else {
+                // New image
+                orderInput.value = 'new';
+                dataTransfer.items.add(fileItem.file);
+            }
+            form.appendChild(orderInput);
+        });
 
+        // Create a hidden file input specifically for the submission
+        const hiddenInput = document.createElement('input');
+        hiddenInput.type = 'file';
+        hiddenInput.name = 'images[]'; // This is what the controller expects
+        hiddenInput.multiple = true;
+        hiddenInput.style.display = 'none';
+        hiddenInput.files = dataTransfer.files;
+
+        // Append to form
+        form.appendChild(hiddenInput);
+
+        // Remove the name attribute from the FilePond input so it doesn't submit
+        const existingInputs = form.querySelectorAll('input[name="images[]"]');
+        existingInputs.forEach(input => {
+            if (input !== hiddenInput) {
+                input.removeAttribute('name');
+            }
+        });
+
+        // Submit the form
+        this.submit();
+    });
+
+    // API Call to delete image
+    function deleteImage(id) {
         fetch(`/product-images/${id}`, {
             method: 'DELETE',
             headers: {
@@ -76,15 +166,8 @@
         })
         .then(response => response.json())
         .then(data => {
-            if (data.success) {
-                document.getElementById(`image-${id}`).remove();
-                
-                const container = document.getElementById('current-images-container');
-                if (container.children.length === 0) {
-                    container.innerHTML = '<p class="text-muted fst-italic col-12">No images uploaded.</p>';
-                }
-            } else {
-                alert('Failed to delete image.');
+            if (!data.success) {
+                alert('Failed to delete image from server.');
             }
         })
         .catch(error => {

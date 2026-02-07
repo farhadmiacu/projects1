@@ -40,8 +40,55 @@
 @push('scripts')
 <script>
     const inputElement = document.querySelector('input[type="file"]');
+    const form = document.querySelector('form');
+    
     const pond = FilePond.create(inputElement, {
         storeAsFile: true,
+        allowMultiple: true,
+        allowReorder: true,
+        imagePreviewHeight: 150,
+    });
+
+    form.addEventListener('submit', function(e) {
+        e.preventDefault();
+        
+        const dataTransfer = new DataTransfer();
+        const files = pond.getFiles();
+        
+        // Remove any existing hidden inputs
+        document.querySelectorAll('input[name="image_order[]"]').forEach(el => el.remove());
+        
+        // Build order array and file list
+        files.forEach(fileItem => {
+            // Add order input
+            const orderInput = document.createElement('input');
+            orderInput.type = 'hidden';
+            orderInput.name = 'image_order[]';
+            orderInput.value = 'new';
+            form.appendChild(orderInput);
+            
+            // Add file to new list
+            dataTransfer.items.add(fileItem.file);
+        });
+
+        // Create hidden file input
+        const hiddenInput = document.createElement('input');
+        hiddenInput.type = 'file';
+        hiddenInput.name = 'images[]';
+        hiddenInput.multiple = true;
+        hiddenInput.style.display = 'none';
+        hiddenInput.files = dataTransfer.files;
+        form.appendChild(hiddenInput);
+
+        // Remove original input to avoid duplicates
+        const existingInputs = form.querySelectorAll('input[name="images[]"]');
+        existingInputs.forEach(input => {
+            if (input !== hiddenInput) {
+                input.removeAttribute('name');
+            }
+        });
+
+        this.submit();
     });
 </script>
 @endpush
